@@ -3,6 +3,13 @@ on:
   schedule:
     - cron: "0 12 * * 1-5"   # 平日 日本時間21時（米国市場が開く前）
   workflow_dispatch:
+    inputs:
+      tickers:
+        description: "試す銘柄（空白区切り。空なら全部）"
+        default: ""
+      days:
+        description: "決算の何日前から保存するか"
+        default: "10"
 permissions:
   contents: write
 concurrency:
@@ -17,7 +24,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - run: python collect.py
+      - run: python collect.py $TICKERS
+        env:
+          TICKERS: ${{ github.event.inputs.tickers }}
+          DAYS: ${{ github.event.inputs.days }}
       - name: Commit
         if: always()
         run: |

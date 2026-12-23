@@ -7,6 +7,7 @@
 """
 import datetime as dt
 import json
+import os
 import sys
 import time
 import urllib.request
@@ -15,7 +16,7 @@ from zoneinfo import ZoneInfo
 
 HERE = Path(__file__).resolve().parent
 RANKING_URL = "https://elj3538.github.io/us-long-screener/ranking.json"
-DAYS = 10  # 推奨値
+DAYS = int(os.environ.get("DAYS") or 10)  # 推奨値。手で動かすときだけ変えられる
 
 
 def tickers():
@@ -43,14 +44,17 @@ def row(df, period):
 
 
 def snapshot(symbol, today, ticker_cls):
+    """返り値：(次の決算日 か None, 保存する中身 か None)"""
     t = ticker_cls(symbol)
     ds = [d for d in ((t.calendar or {}).get("Earnings Date") or []) if d >= today]
-    if not ds or (min(ds) - today).days > DAYS:
-        return None
+    if not ds:
+        return None, None
+    if (min(ds) - today).days > DAYS:
+        return min(ds), None
     e, r = t.earnings_estimate, t.revenue_estimate
     snap = {"earnings_date": min(ds).isoformat(), "eps": row(e, "0q"), "revenue": row(r, "0q"),
             "next_eps": row(e, "+1q"), "next_revenue": row(r, "+1q")}
-    return snap if snap["eps"] or snap["revenue"] else None
+    return min(ds), (snap if snap["eps"] or snap["revenue"] else None)
 
 
 def main():
@@ -59,18 +63,21 @@ def main():
     (HERE / "data").mkdir(exist_ok=True)
     symbols = [a.upper() for a in sys.argv[1:]] or tickers()
     saved = failed = 0
+    dates = []
     for s in symbols:
         for attempt in (1, 2):
             try:
-                snap = snapshot(s, today, yf.Ticker)
+                day, snap = snapshot(s, today, yf.Ticker)
                 break
             except Exception as e:
-                snap = None
+                day = snap = None
                 if attempt == 2:
                     failed += 1
                     print(f"{s}: {type(e).__name__}: {str(e)[:120]}")
                 else:
                     time.sleep(5)
+        if day:
+            dates.append(day)
         if snap:
             p = HERE / "data" / f"{s}.json"
             old = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
@@ -78,9 +85,9 @@ def main():
             p.write_text(json.dumps(old, indent=1, sort_keys=True), encoding="utf-8")
             saved += 1
         time.sleep(0.3)
-    print(f"対象 {len(symbols)}・保存 {saved}・失敗 {failed}")
-    # 半分以上失敗したら赤い印（失敗）にして気づけるようにする
-    return 1 if not symbols or failed * 2 > len(symbols) else 0
+    print(f"対象 {len(symbols)}・決算日あり {len(dates)}・保存 {saved}・失敗 {failed}・いちばん近い決算 {min(dates) if dates else 'なし'}")
+    # 次の決算日が半分も取れなければ赤い印（失敗）にして気づけるようにする
+    return 1 if len(dates) * 2 < len(symbols) or not symbols else 0
 
 
 if __name__ == "__main__":
