@@ -57,6 +57,18 @@ def snapshot(symbol, today, ticker_cls):
     return min(ds), (snap if snap["eps"] or snap["revenue"] else None)
 
 
+def problems(symbols, dates, due, saved):
+    """おかしい点のリスト。1つでもあれば失敗の印にする（GitHub からメールが届く）。境目は推奨値。"""
+    out = []
+    if len(symbols) < 400:
+        out.append(f"銘柄の一覧が少なすぎます（{len(symbols)}）")
+    if len(dates) * 2 < len(symbols):
+        out.append(f"次の決算日が半分も取れません（{len(dates)}/{len(symbols)}）")
+    if saved * 5 < due * 4:
+        out.append(f"決算が近い {due} 銘柄のうち {saved} しか保存できません")
+    return out
+
+
 def main():
     import yfinance as yf
     today = dt.datetime.now(ZoneInfo("America/New_York")).date()
@@ -86,8 +98,17 @@ def main():
             saved += 1
         time.sleep(0.3)
     print(f"対象 {len(symbols)}・決算日あり {len(dates)}・保存 {saved}・失敗 {failed}・いちばん近い決算 {min(dates) if dates else 'なし'}")
-    # 次の決算日が半分も取れなければ赤い印（失敗）にして気づけるようにする
-    return 1 if len(dates) * 2 < len(symbols) or not symbols else 0
+    due = sum((d - today).days <= DAYS for d in dates)
+    ng = problems(symbols, dates, due, saved)
+    if sys.argv[1:]:  # 銘柄を指定した試しのときは、一覧の数は見ない・状態も書かない
+        ng = [x for x in ng if "一覧" not in x]
+    else:  # 銘柄分析AIの画面がこれを読み、失敗や止まりを知らせる
+        (HERE / "status.json").write_text(json.dumps(
+            {"ran_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "symbols": len(symbols), "dates": len(dates),
+             "due": due, "saved": saved, "failed": failed, "problems": ng}, ensure_ascii=False, indent=1), encoding="utf-8")
+    for x in ng:
+        print("問題：" + x)
+    return 1 if ng else 0
 
 
 if __name__ == "__main__":
